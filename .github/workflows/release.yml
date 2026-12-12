@@ -73,7 +73,7 @@ jobs:
                   echo "commit=$tag_commit" >> "$GITHUB_OUTPUT"
 
             - name: Download verified site assets
-              uses: allurx/allurx-build/actions/download-verified-site-assets@4e386b3c7e735b26c70f3e5044647d80a3ea1faf # workflows-v2.3.1
+              uses: allurx/allurx-build/actions/download-verified-site-assets@c334c24c92d094d00ce95238b667b0729370322b # workflows-v2.3.2
               with:
                   workflow: ci.yml
                   commit-sha: ${{ steps.release_tag.outputs.commit }}
