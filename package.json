@@ -22,7 +22,7 @@
         "deploy": "wrangler deploy"
     },
     "devDependencies": {
-        "@allurx/js-config": "1.1.2",
+        "@allurx/js-config": "2.0.0",
         "@allurx/tsc": "npm:typescript@7.0.2",
         "@types/node": "26.6.11",
         "eslint": "10.16.0",
