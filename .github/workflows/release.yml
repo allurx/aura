@@ -20,7 +20,7 @@ concurrency:
 jobs:
     build:
         name: Build release assets
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         timeout-minutes: 20
         permissions:
             actions: read
@@ -73,7 +73,7 @@ jobs:
                   echo "commit=$tag_commit" >> "$GITHUB_OUTPUT"
 
             - name: Download verified site assets
-              uses: allurx/allurx-build/actions/download-verified-site-assets@e8af419cc31780e403856e40f099c03207cf6af2 # workflows-v2.2.0
+              uses: allurx/allurx-build/actions/download-verified-site-assets@4e386b3c7e735b26c70f3e5044647d80a3ea1faf # workflows-v2.3.1
               with:
                   workflow: ci.yml
                   commit-sha: ${{ steps.release_tag.outputs.commit }}
@@ -125,7 +125,7 @@ jobs:
     publish:
         name: Publish GitHub Release
         needs: build
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         timeout-minutes: 5
         permissions:
             contents: write
