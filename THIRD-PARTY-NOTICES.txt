@@ -38,9 +38,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- Rolldown 1.2.14 runtime helpers ---
+--- Rolldown 1.4.0 runtime helpers ---
 Applies to: all editions (CommonJS interop helpers bundled by Vite).
-Source: https://github.com/rolldown/rolldown/blob/v1.2.14/crates/rolldown/src/runtime/runtime-base.js
+Source: https://github.com/rolldown/rolldown/blob/v1.4.0/crates/rolldown/src/runtime/runtime-base.js
 License: MIT
 
 MIT License
@@ -66,7 +66,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The runtime helpers include code ported from esbuild. Its notice follows:
-https://github.com/rolldown/rolldown/blob/v1.2.14/THIRD-PARTY-LICENSE
+https://github.com/rolldown/rolldown/blob/v1.4.0/THIRD-PARTY-LICENSE
 
 MIT License
 
@@ -90,7 +90,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- fflate 0.8.3 ---
+--- fflate 0.8.4 ---
 Applies to: all editions (EPUB ZIP extraction and bulk book export to ZIP).
 Source: https://github.com/101arrowz/fflate
 License: MIT
