@@ -22,20 +22,21 @@
         "deploy": "wrangler deploy"
     },
     "devDependencies": {
-        "@allurx/js-config": "1.1.1",
+        "@allurx/js-config": "2.0.0",
+        "@allurx/tsc": "npm:typescript@7.0.2",
         "@types/node": "26.6.11",
-        "eslint": "10.15.0",
+        "eslint": "10.16.0",
         "jiti": "2.7.0",
-        "playwright-core": "1.64.0",
-        "prettier": "3.9.10",
-        "typescript": "6.0.3",
-        "vite": "8.3.4",
+        "playwright-core": "1.65.2",
+        "prettier": "3.10.2",
+        "typescript": "npm:@typescript/typescript6@6.0.2",
+        "vite": "8.4.2",
         "vite-plugin-singlefile": "2.3.4",
-        "wrangler": "4.153.0"
+        "wrangler": "4.172.1"
     },
     "prettier": "@allurx/js-config/prettier",
     "dependencies": {
         "chardet": "2.2.0",
-        "fflate": "0.8.3"
+        "fflate": "0.8.4"
     }
 }
