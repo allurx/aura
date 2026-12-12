@@ -23,7 +23,7 @@ let modulePath: string | undefined;
 function oversizedFile(name = "oversized.epub") {
     return new (class extends File {
         public override readonly size = 257 * 1024 * 1024;
-        public readonly webkitRelativePath = "";
+        public override readonly webkitRelativePath = "";
 
         public override arrayBuffer(): never {
             throw new Error("Oversized book must be rejected before arrayBuffer");
