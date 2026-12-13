@@ -7,6 +7,7 @@ import { EpubArchive, EpubImportError } from "./epub-archive";
 import { yieldTask } from "@/utils/task-util";
 import {
     EPUB_ELEMENT_TAGS,
+    EPUB_INLINE_TAGS,
     getEpubStructureRejection,
     type EpubElementNode,
     type EpubElementTag,
@@ -24,7 +25,7 @@ export interface EpubSection {
     title: string;
     path: string;
     anchors: string[];
-    // 被前向合并的空片段锚点指向本节开头，不创建额外正文块。
+    // 没有对应正文节点的章首别名，随正文保留的锚点仍按实际位置定位。
     startAnchors?: string[];
     blocks: EpubNode[];
 }
@@ -77,6 +78,7 @@ const XHTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const elementTags = new Set<string>(EPUB_ELEMENT_TAGS);
+const inlineTags = new Set<string>(EPUB_INLINE_TAGS);
 const discardedTags = new Set(["script", "style", "link", "meta", "head", "template", "noscript", "source"]);
 const unsupportedTags = new Set([
     "audio",
@@ -448,6 +450,7 @@ async function parseSections(
     // 原始 html 和 body 不进入模型，按继承顺序把正文语义交给每个章节。
     const semantics = { ...readSemantics(document.documentElement), ...readSemantics(body) };
     let pendingAnchors: string[] = rootId ? [rootId] : [];
+    let pendingStart: Element | undefined;
     let nextAnchor = 0;
     for (const [index, [start, sectionName]] of ordered.entries()) {
         const end = ordered[index + 1]?.[0];
@@ -460,7 +463,26 @@ async function parseSections(
             if (end) range.setEndBefore(end);
             else range.setEnd(body, body.childNodes.length);
             source = cloneSection(range, body);
+
+            // 空列表项和表格等随下一节一起投影。重取原范围，避免锚点处的共同祖先变成两个列表项或单元格。
+            if (
+                end &&
+                (pendingStart || source.querySelector("li, tr, td, th, pre, br, hr, q")) &&
+                !hasSectionContent(source)
+            ) {
+                // 保留范围内的锚点等到一起解析，避免将其提前登记为章首别名。
+                pendingStart ??= start;
+                continue;
+            }
+            if (pendingStart) {
+                if (pendingStart === body) range.setStart(body, 0);
+                else range.setStartBefore(pendingStart);
+                source = cloneSection(range, body);
+                pendingStart = undefined;
+            }
         }
+
+        // 待合并的范围只在取得完整结构后解析一次，节点预算和不支持的内容仍由同一入口检查。
         let blocks = await parseChildren(source, path, context, 0);
         const endIndex = end ? (positions.get(end) ?? elements.length) : elements.length;
         const sectionAnchors: string[] = [];
@@ -470,7 +492,7 @@ async function parseSections(
             sectionAnchors.push(anchor.id);
             nextAnchor++;
         }
-        if (!hasReadableContent(blocks) && end) {
+        if (end && !hasReadableContent(blocks)) {
             for (const anchor of sectionAnchors) pendingAnchors.push(anchor);
             continue;
         }
@@ -486,14 +508,17 @@ async function parseSections(
                     ...(bodyId && ownedAnchors.includes(bodyId) ? { id: bodyId } : {}),
                 },
             ];
-        } else if (semantics.lang !== undefined) {
+        } else {
+            blocks = groupInlineContent(blocks);
             // 仅语言继承不合并正文块，保持原有段间距和窗口准备粒度。
             const lang = semantics.lang;
-            blocks = blocks.map((node): EpubNode =>
-                node.type === "text"
-                    ? { type: "element", tag: "span", lang, children: [node] }
-                    : { ...node, lang: node.lang ?? lang }
-            );
+            if (lang !== undefined) {
+                blocks = blocks.map((node): EpubNode =>
+                    node.type === "text"
+                        ? { type: "element", tag: "span", lang, children: [node] }
+                        : { ...node, lang: node.lang ?? lang }
+                );
+            }
         }
         const rejection = getEpubStructureRejection(blocks);
         if (rejection) throw new EpubImportError(rejection);
@@ -507,6 +532,67 @@ async function parseSections(
         pendingAnchors = [];
     }
     return sections;
+}
+
+/**
+ * 切章时只查找会进入正文的文字或媒体。图片和嵌入对象必须由投影阶段验证或拒绝。
+ */
+function hasSectionContent(source: DocumentFragment): boolean {
+    const walker = source.ownerDocument.createTreeWalker(
+        source,
+        NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION,
+        {
+            acceptNode(node) {
+                if (!(node instanceof Element))
+                    return node.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+                const tag = node.localName.toLowerCase();
+                if (discardedTags.has(tag)) return NodeFilter.FILTER_REJECT;
+                if (
+                    tag === "img" ||
+                    tag === "image" ||
+                    tag === "object" ||
+                    (tag === "svg" && node.namespaceURI === SVG_NAMESPACE)
+                )
+                    return NodeFilter.FILTER_ACCEPT;
+                return NodeFilter.FILTER_SKIP;
+            },
+        }
+    );
+    return walker.nextNode() !== null;
+}
+
+/**
+ * 阅读器为每个顶层块单独排版。直接写在 body 中的连续图文共用一个块，独立插图和段间空白保持原样。
+ */
+function groupInlineContent(nodes: EpubNode[]): EpubNode[] {
+    const blocks: EpubNode[] = [];
+    let inline: EpubNode[] = [];
+    const flush = () => {
+        if (inline.length === 0) return;
+        if (inline.length > 1 && hasReadableContent(inline, false)) {
+            blocks.push({ type: "element", tag: "div", children: inline });
+        } else {
+            for (const node of inline) blocks.push(node);
+        }
+        inline = [];
+    };
+
+    for (const node of nodes) {
+        if (isInlineNode(node)) inline.push(node);
+        else {
+            flush();
+            blocks.push(node);
+        }
+    }
+    flush();
+    return blocks;
+}
+
+/**
+ * 含表格或段落的链接、替代内容等仍是独立块。
+ */
+function isInlineNode(node: EpubNode): boolean {
+    return node.type !== "element" || (inlineTags.has(node.tag) && node.children.every(isInlineNode));
 }
 
 /**
@@ -819,12 +905,12 @@ async function validateImage(blob: Blob, path: string): Promise<void> {
 }
 
 /**
- * 结构标记和空白本身不构成可阅读正文。
+ * 结构标记和空白本身不构成可阅读正文。判断行内混排时只考虑文字。
  */
-function hasReadableContent(nodes: EpubNode[]): boolean {
-    return nodes.some(
-        (node) =>
-            node.type === "image" ||
-            (node.type === "text" ? node.text.trim().length > 0 : hasReadableContent(node.children))
-    );
+function hasReadableContent(nodes: EpubNode[], includeImages = true): boolean {
+    return nodes.some((node) => {
+        if (node.type === "image") return includeImages;
+        if (node.type === "text") return node.text.trim().length > 0;
+        return hasReadableContent(node.children, includeImages);
+    });
 }

@@ -52,9 +52,10 @@ export interface ReadingSnapshot extends ReadingDestination {
 }
 
 /**
- * 显式导航目的地，不把章首、章末或书内锚点混同为某个固定页码。
+ * 目录、进度恢复与书内链接的目的地。只有准备相邻章节时需要从章末取内容。
  */
-type ChapterTarget = ContentLocation | "start" | "end" | { readonly fragment: string };
+type ChapterTarget = ContentLocation | "start" | { readonly fragment: string };
+type WindowTarget = ChapterTarget | "end";
 
 /**
  * 交给页面保存已准备好的目标，返回 false 表示该阅读会话已经退出。
@@ -111,8 +112,6 @@ export default class ContentUi extends Ui {
     private readonly views = new Map<number, ChapterView>();
     private readonly windows = new Map<ChapterView, ChapterWindow>();
     private activeWindow: ChapterWindow | undefined;
-    // 临时预览的页首不等于章末；精确索引提交或实际导航后结束该定位意图。
-    private pendingChapterEnd: ChapterWindow | undefined;
     private indexFrame: number | undefined;
     private indexRefreshPending = false;
     private epubResources: ReadonlyMap<string, Blob> | undefined;
@@ -205,10 +204,7 @@ export default class ContentUi extends Ui {
                     const changedPage = next !== this.pageIndex;
                     this.pageIndex = next;
                     this.viewport.scrollLeft = this.pageIndex * this.pageStride;
-                    if (changedPage) {
-                        this.pendingChapterEnd = undefined;
-                        this.capturePosition();
-                    }
+                    if (changedPage) this.capturePosition();
                     this.scheduleLocationSync();
                 });
             },
@@ -260,7 +256,7 @@ export default class ContentUi extends Ui {
             if (this.hasReadingInteraction()) return;
             if (this.indexRefreshPending && this.activeWindow) {
                 this.indexRefreshPending = false;
-                this.scheduleIndexCommit(this.activeWindow);
+                this.scheduleIndexCommit();
             }
             if (this.mode === "scroll") this.scheduleWindow();
         };
@@ -319,7 +315,7 @@ export default class ContentUi extends Ui {
      */
     private async prepareWindow(
         chapterNumber: number,
-        target: ChapterTarget,
+        target: WindowTarget,
         top = 0,
         signal = this.signal
     ): Promise<PreparedChapters> {
@@ -373,7 +369,7 @@ export default class ContentUi extends Ui {
         /**
          * 已挂载章节直接读几何，新章节暂用同宽视窗，均保留原正文与内嵌滚动状态。
          */
-        const measureView = (view: ChapterView, destination?: ChapterTarget): { height: number; offset: number } => {
+        const measureView = (view: ChapterView, destination?: WindowTarget): { height: number; offset: number } => {
             const detached = view.element.parentElement !== this.viewport;
             if (detached) {
                 if (view.chapter.chapterNumber === 1) predecessor.remove();
@@ -516,14 +512,11 @@ export default class ContentUi extends Ui {
             this.chapterNumber = chapterNumber;
             this.position = undefined;
             this.install(views);
-            const window = this.windows.get(view);
-            this.pendingChapterEnd = target === "end" && window && !window.layout.complete ? window : undefined;
-            window?.showLocation(location);
+            this.windows.get(view)?.showLocation(location);
             await this.afterLayout(() => {
                 if (!this.isActive()) return;
                 this.measure();
-                if (target === "end") this.moveToEnd();
-                else this.restorePosition(location);
+                this.restorePosition(location);
             });
             this.startActiveLayout();
             return true;
@@ -600,7 +593,9 @@ export default class ContentUi extends Ui {
         const last = sourceElements.at(-1)?.getBoundingClientRect();
         // 章末滚动值可能被夹取，上缘留白不代表真实正文已经离开视窗。
         const outside = this.isOutsideChapterWindow();
-        const previous = outside ? undefined : this.readPosition();
+        // 章尾只有空行时，首个可见字符可能已属于下一章，不能用它的块号定位本章。
+        const position = outside ? undefined : this.readPosition();
+        const previous = position?.location.chapterNumber === view.chapter.chapterNumber ? position : undefined;
         const requestedTop = Math.max(0, viewport.top - view.element.getBoundingClientRect().top);
         const indexedTarget = window.layout.batches.some(
             (batch) => requestedTop >= batch.top && requestedTop < batch.top + batch.height
@@ -788,9 +783,7 @@ export default class ContentUi extends Ui {
                 async () => {
                     const prepared = await this.requestPageTurn(session, direction);
                     if (!prepared || session.signal.aborted || session.layout !== this.layout) return false;
-                    const previousLayout = prepared.window?.layout;
                     if (prepared.preview) prepared.window?.acceptPreview(prepared.preview);
-                    this.pendingChapterEnd = undefined;
                     this.chapterNumber = prepared.view.chapter.chapterNumber;
                     this.position = undefined;
                     this.install([prepared.view]);
@@ -799,7 +792,7 @@ export default class ContentUi extends Ui {
                     this.viewport.scrollLeft = this.pageIndex * this.pageStride;
                     this.viewport.scrollTop = 0;
                     this.capturePosition();
-                    this.startActiveLayout(previousLayout !== prepared.window?.layout);
+                    this.startActiveLayout();
                     session.committed = true;
                     this.settlePageTurn(session, prepared, step, true);
                     return true;
@@ -979,21 +972,32 @@ export default class ContentUi extends Ui {
                 view.releaseProjection(page.viewport);
                 preview.cancel();
             }
-            const chapterNumber = session.source.chapter.chapterNumber + step;
-            if (chapterNumber < 1 || chapterNumber > this.chapterCount) return;
-            preparedChapters = await this.prepareWindow(chapterNumber, step < 0 ? "end" : "start", 0, session.signal);
-            if (!this.isPageTurnActive(session)) return;
-            view = assertExists(
-                preparedChapters.views.find((candidate) => candidate.chapter.chapterNumber === chapterNumber)
-            );
-            window = this.windows.get(view);
+
+            // 仅有标题的章节没有正文窗口，长标题仍可能占据多列，读完当前章才能跨章。
+            const next = session.pageIndex + step;
+            const titlePage = !window && next >= 0 && next < this.pageCount ? next : undefined;
+            if (titlePage === undefined) {
+                const chapterNumber = session.source.chapter.chapterNumber + step;
+                if (chapterNumber < 1 || chapterNumber > this.chapterCount) return;
+                preparedChapters = await this.prepareWindow(
+                    chapterNumber,
+                    step < 0 ? "end" : "start",
+                    0,
+                    session.signal
+                );
+                if (!this.isPageTurnActive(session)) return;
+                view = assertExists(
+                    preparedChapters.views.find((candidate) => candidate.chapter.chapterNumber === chapterNumber)
+                );
+                window = this.windows.get(view);
+            }
+
             preview = window?.createPreview(page.viewport);
-            if (!preview) view.mountProjection(page.viewport, view.renderRange(0, 0));
-            const section =
-                preview?.element ?? assertExists(page.viewport.querySelector<HTMLElement>(".reading-chapter"));
+            const section = preview?.element ?? view.renderRange(0, 0);
+            if (!preview) view.mountProjection(page.viewport, section);
             await waitForChapterLayout(section, session.signal);
             if (!this.isPageTurnActive(session)) return;
-            pageIndex = step < 0 ? pageCount(page.viewport, section) - 1 : 0;
+            pageIndex = titlePage ?? (step < 0 ? pageCount(page.viewport, section) - 1 : 0);
             page.viewport.scrollLeft = pageIndex * pageStride(page.viewport, section);
             view.restoreProjectionScroll(section);
             accepted = true;
@@ -1176,26 +1180,26 @@ export default class ContentUi extends Ui {
     /**
      * 只为正在阅读的章节保留一个测量任务，导航与设置不等待全章索引。
      */
-    private startActiveLayout(restart = false): void {
+    private startActiveLayout(): void {
         const window = this.currentWindow();
-        if (window === this.activeWindow && !restart) return;
-        this.activeWindow?.cancel();
+        if (window !== this.activeWindow) this.activeWindow?.cancel();
         this.activeWindow = window;
         window?.build(this.root, this.viewport, this.signal, () => {
-            this.scheduleIndexCommit(window);
+            this.scheduleIndexCommit();
         });
     }
 
     /**
-     * 索引结果只在自然渲染帧提交；重排或导航中的新源位置优先于启动时的旧位置。
+     * 同一帧合并测量通知。执行时读取当前窗口，避免换章前排队的帧丢掉新章的完成通知。
      */
-    private scheduleIndexCommit(window: ChapterWindow): void {
-        if (this.indexFrame !== undefined || this.signal.aborted || window !== this.activeWindow) return;
+    private scheduleIndexCommit(): void {
+        if (this.indexFrame !== undefined || this.signal.aborted) return;
         this.indexFrame = requestAnimationFrame(() => {
             this.indexFrame = undefined;
-            if (!this.isActive() || window !== this.activeWindow) return;
+            const window = this.activeWindow;
+            if (!this.isActive() || !window) return;
             if (this.updating || this.layoutPending || this.pageDrag || this.pageMotion) {
-                this.scheduleIndexCommit(window);
+                this.scheduleIndexCommit();
                 return;
             }
             const position = this.readPosition();
@@ -1205,38 +1209,24 @@ export default class ContentUi extends Ui {
                 const wasExact = window.exact;
                 const exact = window.commitLayout();
                 if (!window.layout.complete && (wasExact || !exact)) return;
-                if (window.layout.complete && this.pendingChapterEnd === window) this.pendingChapterEnd = undefined;
                 const snapshot = this.readSnapshot();
                 if (snapshot) run(() => this.onLocationChange?.(snapshot));
                 return;
             }
-            const wasExact = window.exact;
-            const ending = this.pendingChapterEnd === window;
-            if (ending && !window.layout.complete) return;
-            const batch = window.layout.findLocation(position.location);
-            const shouldMount = ending || (batch !== undefined && !wasExact);
+            const shouldMount = !window.exact && window.layout.findLocation(position.location) !== undefined;
             if (!shouldMount && !window.layout.complete) return;
             if (this.hasReadingInteraction()) {
                 this.indexRefreshPending = true;
                 return;
             }
             this.layoutPending = true;
-            if (shouldMount) {
-                window.showLocation(
-                    ending ? window.view.pieceEndLocation(window.view.pieceCount - 1) : position.location
-                );
-            }
+            if (shouldMount) window.showLocation(position.location);
             run(async () => {
                 await this.afterLayout(() => {
                     if (!this.isActive() || window !== this.activeWindow) return;
                     window.updateScrollSpace();
                     this.measure();
-                    if (ending && this.pendingChapterEnd === window) {
-                        this.pendingChapterEnd = undefined;
-                        this.position = undefined;
-                        this.moveToEnd();
-                        this.position = this.readVisiblePosition();
-                    } else this.restorePosition(position);
+                    this.restorePosition(position);
                     this.layoutPending = false;
                 });
                 if (this.isActive() && window === this.activeWindow) await this.refreshLocation();
@@ -1441,20 +1431,6 @@ export default class ContentUi extends Ui {
     }
 
     /**
-     * 回退跨章显示上一章末页，保留阅读接续。
-     */
-    private moveToEnd(): void {
-        const view = this.views.get(this.chapterNumber);
-        if (this.mode === "scroll" && view)
-            this.viewport.scrollTop +=
-                view.element.getBoundingClientRect().bottom - this.viewport.getBoundingClientRect().bottom;
-        else {
-            this.pageIndex = this.pageCount - 1;
-            this.viewport.scrollLeft = this.pageIndex * this.pageStride;
-        }
-    }
-
-    /**
      * 暴露导航边界和当前页，控制器无需读取布局或像素。
      */
     public readSnapshot(location: ReadingLocation | undefined = this.readProgress()): ReadingSnapshot | undefined {
@@ -1561,7 +1537,6 @@ export default class ContentUi extends Ui {
                         Math.max(0, Math.round(this.viewport.scrollLeft / this.pageStride))
                     );
                 }
-                this.pendingChapterEnd = undefined;
                 this.capturePosition();
                 if (this.mode === "scroll") this.scheduleWindow();
                 this.scheduleLocationSync();
@@ -1611,7 +1586,7 @@ export default class ContentUi extends Ui {
  * 书内链接与进度恢复共用源位置；空锚点也能指向边界内容，不依赖其是否生成可见 DOM。
  * 章末仍由导航选择最后一页，这里的位置只决定需要准备的正文范围。
  */
-function targetLocation(view: ChapterView, target: ChapterTarget): ContentLocation {
+function targetLocation(view: ChapterView, target: WindowTarget): ContentLocation {
     if (target === "end" && view.pieceCount > 0) return view.pieceEndLocation(view.pieceCount - 1);
     if (typeof target === "string" || ("fragment" in target && !target.fragment))
         return { blockNumber: 1, contentOffset: 0 };

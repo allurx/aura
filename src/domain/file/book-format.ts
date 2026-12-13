@@ -19,8 +19,9 @@ export function getBookFormat(name: string): BookFormat | undefined {
 }
 
 /**
- * 书名沿用用户的文件名，只去掉支持的格式后缀。
+ * 去掉支持的格式后缀后若只剩空白，保留完整文件名供识别和搜索。
  */
 export function getBookTitle(name: string): string {
-    return name.replace(/\.(?:txt|epub)$/i, "");
+    const title = name.replace(/\.(?:txt|epub)$/i, "");
+    return title.trim() ? title : name;
 }

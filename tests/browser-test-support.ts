@@ -216,7 +216,7 @@ async function waitForReaderState(page: Page, requireExactLayout: boolean): Prom
         await page.waitForFunction(
             ({ sample, exactLayout }) => {
                 const ready =
-                    !document.documentElement.hasAttribute("data-page-turn") &&
+                    !document.querySelector("#content > .reading-papers") &&
                     (!exactLayout || document.querySelector("#page-position")?.getAttribute("aria-busy") === "false") &&
                     document.getAnimations().every((animation) => animation.playState !== "running");
                 if (!ready) {

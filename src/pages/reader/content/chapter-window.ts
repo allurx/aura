@@ -4,13 +4,14 @@
  */
 
 import ChapterLayout, {
+    layoutAnchorRect,
     waitForChapterLayout,
     type ChapterLayoutSeed,
     type ChapterLayoutWindow,
 } from "./chapter-layout";
 import type ChapterView from "./chapter-view";
 import type { ContentLocation } from "./content-location";
-import { locateContentRange, locateContentRect, readContentLocation } from "./content-location";
+import { locateContentRange, readContentLocation } from "./content-location";
 import type { ReadingMode } from "../reading-mode";
 import { run } from "@/utils/event-util";
 import { yieldTask } from "@/utils/task-util";
@@ -137,12 +138,11 @@ export default class ChapterWindow {
     }
 
     /**
-     * 测量窗口共享正文的实际宽高与继承样式，每一轮只持有一个小片段。
+     * 每份排版只启动一次测量。换页或跳转可以复用窗口，替换排版时由窗口取消旧任务。
      * 首批让出当前重排任务，新的布局或页面退出可在创建测量视窗前取消启动。
      */
     public build(parent: HTMLElement, viewport: HTMLElement, signal: AbortSignal, onProgress: () => void): void {
-        this.cancel();
-        if (this.layout.complete) return;
+        if (this.controller || this.layout.complete || signal.aborted) return;
         if (this.layout.batches.length > 0) this.layout = this.createLayout();
         const controller = new AbortController();
         this.controller = controller;
@@ -251,7 +251,7 @@ export default class ChapterWindow {
         let requiredEnd = Math.max(index, this.view.pieceIndex(location)) + 1;
         // 稳定源锚点可在当前页内部；扩窗同时保留整页正文，不能只保留页首字符。
         for (let candidate = index; candidate < this.range.end; candidate++) {
-            const first = alignmentRect(this.element, this.view.pieceLocation(candidate));
+            const first = layoutAnchorRect(this.element, this.view.pieceLocation(candidate));
             if (!first) continue;
             const firstPage = Math.max(0, Math.floor((first.left - origin.left + 0.01) / stride));
             if (firstPage > visiblePage) break;
@@ -269,7 +269,7 @@ export default class ChapterWindow {
             if (this.layout !== layout) return false;
 
             const shared = direction > 0 ? this.view.pieceLocation(start) : visible;
-            const oldRect = alignmentRect(this.element, shared);
+            const oldRect = layoutAnchorRect(this.element, shared);
             if (!oldRect) return false;
             const oldOrigin = this.element.getBoundingClientRect();
             const oldPage = Math.max(0, Math.floor((oldRect.left - oldOrigin.left + 0.01) / stride));
@@ -303,7 +303,7 @@ export default class ChapterWindow {
                     await waitForChapterLayout(section, lifetime);
                     if (lifetime.aborted || this.layout !== layout) return false;
                     const origin = section.getBoundingClientRect();
-                    const rect = alignmentRect(section, shared);
+                    const rect = layoutAnchorRect(section, shared);
                     if (!rect) return false;
                     const page = Math.max(0, Math.floor((rect.left - origin.left + 0.01) / stride));
                     const x = rect.left - origin.left - page * stride;
@@ -337,7 +337,7 @@ export default class ChapterWindow {
                 // 原生分栏可能丢弃段首 margin，使旧临时页的相位无法从更早的源起点重建。
                 // 在已显示页首保留明确页界；前补内容完整结束于该源位置，不等待全章前缀或跳过文字。
                 const boundary = this.view.safeBoundary(visible);
-                const oldBoundary = alignmentRect(this.element, boundary);
+                const oldBoundary = layoutAnchorRect(this.element, boundary);
                 const firstLocation = this.view.pieceLocation(start);
                 const pageStart =
                     boundary.blockNumber !== firstLocation.blockNumber ||
@@ -347,7 +347,7 @@ export default class ChapterWindow {
                 await waitForChapterLayout(suffix, lifetime);
                 if (lifetime.aborted || this.layout !== layout) return false;
                 const suffixOrigin = suffix.getBoundingClientRect();
-                const suffixRect = alignmentRect(suffix, boundary);
+                const suffixRect = layoutAnchorRect(suffix, boundary);
                 if (!oldBoundary || !suffixRect) return false;
                 const boundaryPage = Math.max(0, Math.floor((oldBoundary.left - oldOrigin.left + 0.01) / stride));
                 const boundaryX = oldBoundary.left - oldOrigin.left - boundaryPage * stride;
@@ -437,6 +437,11 @@ export default class ChapterWindow {
             end = this.view.rangeEnd(start);
         }
         end = Math.min(this.view.pieceCount, end + 1);
+        // 章尾没有后文可供预取。按同一片段、文字和节点预算向前补齐，避免跨章回退只挂载末尾空行。
+        if (end === this.view.pieceCount) {
+            while (start > 0 && this.view.rangeEnd(start - 1) === end) start--;
+        }
+
         // 尺寸变化先同步重排已知范围，扩窗由后续异步导航准备，避免晚到图片改变当前页。
         if (prepared && !this.view.isRangeReady(start, end)) {
             start = prepared.start;
@@ -471,7 +476,7 @@ export default class ChapterWindow {
                 new DOMRect(bounds.left + 1, bounds.top, Math.max(0, bounds.width - 2), bounds.height)
             ) ?? this.view.pieceLocation(this.range.start);
         const location = this.view.safeBoundary(visible);
-        const rect = alignmentRect(this.element, location);
+        const rect = layoutAnchorRect(this.element, location);
         if (!rect) return undefined;
         const origin = this.element.getBoundingClientRect();
         const gap = Number.parseFloat(getComputedStyle(this.element).columnGap) || 0;
@@ -546,15 +551,4 @@ export default class ChapterWindow {
  */
 function modulo(value: number, length: number): number {
     return ((value % length) + length) % length;
-}
-
-/**
- * 表格和预格式文本的内部滚动不属于正文分页；续排对齐其外框，保留原内部滚动状态。
- */
-function alignmentRect(section: HTMLElement, location: ContentLocation): DOMRect | undefined {
-    const range = locateContentRange(section, location);
-    const container = range?.startContainer;
-    const element = container instanceof Element ? container : container?.parentElement;
-    const region = element?.closest<HTMLElement>("table, pre");
-    return region && section.contains(region) ? region.getBoundingClientRect() : locateContentRect(section, location);
 }

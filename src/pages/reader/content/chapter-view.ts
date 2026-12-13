@@ -492,7 +492,11 @@ export default class ChapterView {
      */
     private async prepare(signal: AbortSignal): Promise<void> {
         if (this.chapter.kind === "text") {
+            // 章尾连续空行只产生一处折叠间距，由末段保留。单独挂载零高空行可能多出一张空白页。
+            // 物理行和块号仍以原始 lines 为准，含空格的行和正文中间的空行照常排版。
+            const lastParagraph = this.chapter.lines.findLastIndex((line) => line.length > 0);
             for (const [index, line] of this.chapter.lines.entries()) {
+                if (index > lastParagraph) break;
                 this.addPieces(index + 1, line, line.length, textBreaks(line));
                 if (index % 128 === 127) await yieldTask(signal);
                 if (signal.aborted) return;
@@ -715,7 +719,11 @@ export default class ChapterView {
                 last = next;
                 index++;
             }
-            if ((lower && piece.blockNumber < lower.blockNumber) || (upper && piece.blockNumber > upper.blockNumber))
+            // 上界不属于本段，恰好从页界开始的空列表、空表格也只在下一页呈现一次。
+            if (
+                (lower && piece.blockNumber < lower.blockNumber) ||
+                (upper && compareLocation(this.pieceLocation(firstIndex), upper) >= 0)
+            )
                 continue;
             const contentStart =
                 lower?.blockNumber === piece.blockNumber ? Math.max(piece.start, lower.contentOffset) : piece.start;
@@ -743,7 +751,11 @@ export default class ChapterView {
             }
             // 批次边缘不等于章末，必须保留真实段落间距；块内续片没有额外段落间距。
             if (contentEnd < piece.length) block.style.marginBottom = "0";
-            else if (index < this.pieces.length - 1) block.style.marginBottom = "var(--reader-paragraph-spacing)";
+            else if (
+                index < this.pieces.length - 1 ||
+                (this.chapter.kind === "text" && piece.blockNumber < this.chapter.lines.length)
+            )
+                block.style.marginBottom = "var(--reader-paragraph-spacing)";
             if (firstRendered && this.continuesText(firstIndex, contentStart)) {
                 const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode();
                 const flow =

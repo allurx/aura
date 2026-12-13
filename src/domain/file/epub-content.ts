@@ -4,27 +4,51 @@
  */
 
 /**
- * 导入与呈现共用的结构白名单，不包含可执行内容、样式或外部资源入口。
+ * 可以与相邻文字一起排版的标签。链接等包装中的块级后代仍保留自己的分段。
  */
-export const EPUB_ELEMENT_TAGS = [
+export const EPUB_INLINE_TAGS = [
     "a",
-    "article",
-    "aside",
     "b",
     "bdi",
     "bdo",
-    "blockquote",
     "br",
-    "caption",
     "cite",
     "code",
-    "dd",
     "del",
     "dfn",
+    "em",
+    "i",
+    "ins",
+    "kbd",
+    "mark",
+    "q",
+    "rp",
+    "rt",
+    "ruby",
+    "s",
+    "samp",
+    "small",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "u",
+    "var",
+] as const;
+
+/**
+ * 导入与呈现共用的结构白名单，不包含可执行内容、样式或外部资源入口。
+ */
+export const EPUB_ELEMENT_TAGS = [
+    ...EPUB_INLINE_TAGS,
+    "article",
+    "aside",
+    "blockquote",
+    "caption",
+    "dd",
     "div",
     "dl",
     "dt",
-    "em",
     "figcaption",
     "figure",
     "h1",
@@ -34,26 +58,11 @@ export const EPUB_ELEMENT_TAGS = [
     "h5",
     "h6",
     "hr",
-    "i",
-    "ins",
-    "kbd",
     "li",
-    "mark",
     "ol",
     "p",
     "pre",
-    "q",
-    "rp",
-    "rt",
-    "ruby",
-    "s",
-    "samp",
     "section",
-    "small",
-    "span",
-    "strong",
-    "sub",
-    "sup",
     "table",
     "tbody",
     "td",
@@ -61,9 +70,7 @@ export const EPUB_ELEMENT_TAGS = [
     "th",
     "thead",
     "tr",
-    "u",
     "ul",
-    "var",
 ] as const;
 
 export type EpubElementTag = (typeof EPUB_ELEMENT_TAGS)[number];

@@ -68,6 +68,7 @@ for (const delivery of ["web", "portable"] as const) {
     void test(`${delivery}: EPUB preserves inline semantics and complete-source direction across reading slices`, async () => {
         await withPage(delivery, async (page) => {
             const content =
+                '顶层<strong>强调</strong><img src="pixel.png" alt="顶层图标"/>后文。' +
                 '<p>图标前文<span><img src="pixel.png" alt="行内图标"/></span>图标后文</p>' +
                 '<div><a><svg xmlns="http://www.w3.org/2000/svg"><image href="pixel.png"><title>底图</title></image>' +
                 "<title>独立插图</title></svg></a></div>" +
@@ -98,10 +99,13 @@ for (const delivery of ["web", "portable"] as const) {
                 assert.equal((await semanticsOf(page, text)).tag, tag);
             }
             assert.equal((await semanticsOf(page, "方向覆盖")).dir, "rtl");
-            assert.equal(
-                await viewport.getByAltText("行内图标").evaluate((image) => getComputedStyle(image).display),
-                "inline"
-            );
+            assert.ok((await viewport.innerText()).includes("顶层强调后文。"));
+            for (const alt of ["顶层图标", "行内图标"]) {
+                assert.equal(
+                    await viewport.getByAltText(alt).evaluate((image) => getComputedStyle(image).display),
+                    "inline"
+                );
+            }
             assert.equal(
                 await viewport.getByAltText("独立插图").evaluate((image) => getComputedStyle(image).display),
                 "block"

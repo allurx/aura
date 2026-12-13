@@ -272,7 +272,7 @@ export default class BookshelfController {
                 let heading = result.books.length > 0 ? "部分文件未导入" : "文件未导入";
                 let details = report.details;
                 if (file) {
-                    const name = getBookTitle(file.name) || file.name;
+                    const name = getBookTitle(file.name);
                     if (name.length > MAX_IMPORT_HEADING_NAME_LENGTH) details += `\n文件名：${file.name}`;
                     else heading = getBookFormat(file.name) ? `《${name}》未导入` : `“${name}”未导入`;
                 }
@@ -461,6 +461,9 @@ export default class BookshelfController {
     ): Promise<{ scope: BookOperationScope; bookIds: readonly string[] } | null> {
         const books = await this.readBooks();
         if (!books || !this.isActive()) return null;
+
+        // 批量操作可能接替首次加载或失败后的重试，确认前就要让列表退出加载状态。
+        if (this.books === null) this.presentBooks(books);
         const category = getCategory(bookshelfSession.categoryId);
         const scopes: BookOperationScope[] = [];
         if (category) {
