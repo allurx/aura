@@ -146,7 +146,6 @@ export default class ChapterLayout {
             const release = await this.view.prepareRange(start, lookahead, signal);
             if (!release) return;
             try {
-                let carry = 0;
                 let inlineCarry = 0;
                 let section = this.view.renderRange(start, lookahead, 0, 0, this.seams);
                 this.view.mountProjection(probeViewport, section);
@@ -158,10 +157,12 @@ export default class ChapterLayout {
                 const gap = Number.parseFloat(getComputedStyle(section).columnGap) || 0;
                 const stride = Math.max(1, width + gap);
                 const first = layoutContentRect(section, this.view.pieceLocation(start));
-                const top =
-                    this.mode === "scroll" && wantedTop !== undefined && first
-                        ? wantedTop - (first.top - origin.top) - leadingBlankSpace(section)
+                const offset =
+                    wantedTop !== undefined && first
+                        ? wantedTop - (first.top - origin.top) - leadingBlankSpace(section, this.mode)
                         : 0;
+                const top = this.mode === "scroll" ? offset : 0;
+                let carry = this.mode === "paged" ? offset : 0;
                 if (wantedInline !== undefined && first) {
                     const range = locateContentRange(section, this.view.pieceLocation(start));
                     const container = range?.startContainer;
@@ -169,8 +170,6 @@ export default class ChapterLayout {
                     const rtl = element ? getComputedStyle(element).direction === "rtl" : false;
                     inlineCarry = (wantedInline - (first.left - origin.left)) * (rtl ? -1 : 1);
                 }
-                if (this.mode === "paged" && wantedTop !== undefined && first)
-                    carry = wantedTop - (first.top - origin.top);
                 if (carry !== 0 || inlineCarry !== 0) {
                     section = this.view.renderRange(start, lookahead, carry, inlineCarry, this.seams);
                     this.view.mountProjection(probeViewport, section);
@@ -389,9 +388,9 @@ export default class ChapterLayout {
 }
 
 /**
- * 内嵌滚动区的文字坐标由自身滚动决定，正文分页只对齐其原子外框。
+ * 局部窗口与后台排版按同一源位置对齐，保留空行的零高盒。表格和预格式文本只对齐外框。
  */
-function layoutAnchorRect(section: HTMLElement, location: ContentLocation): DOMRect | undefined {
+export function layoutAnchorRect(section: HTMLElement, location: ContentLocation): DOMRect | undefined {
     const range = locateContentRange(section, location);
     const container = range?.startContainer;
     const element = container instanceof Element ? container : container?.parentElement;
@@ -429,14 +428,17 @@ function layoutContentRect(section: HTMLElement, location: ContentLocation): DOM
  * 连续空块的外边距在原流中只折叠一次；新 flow-root 不能再次把这段首留白计入前缀。
  * 用浏览器的实际盒位置读取折叠结果，不累计计算样式中尚未量化的 margin 数值。
  */
-function leadingBlankSpace(section: HTMLElement): number {
+function leadingBlankSpace(section: HTMLElement, mode: "paged" | "scroll"): number {
     const first = section.firstElementChild?.getBoundingClientRect();
     if (!first || first.height > 0) return 0;
+    let last = first;
     for (const child of section.children) {
-        const rect = child.getBoundingClientRect();
-        if (rect.height > 0) return Math.max(0, rect.top - first.top);
+        last = child.getBoundingClientRect();
+        if (last.height > 0) return Math.max(0, last.top - first.top);
     }
-    return Math.max(0, section.getBoundingClientRect().bottom - first.top);
+    // 整批为空时，分栏容器仍占满一页，只有末块的位置能反映实际留白。
+    const bottom = mode === "paged" ? last.bottom : section.getBoundingClientRect().bottom;
+    return Math.max(0, bottom - first.top);
 }
 
 /**

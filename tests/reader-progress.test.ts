@@ -12,6 +12,7 @@ import { createEpubFixture } from "./fixtures/epub-fixtures.ts";
 import {
     importBooks,
     openBook,
+    selectChapter,
     setMode,
     setReaderFontSize,
     settleReader,
@@ -150,7 +151,50 @@ async function readProgress(page: Page): Promise<Progress[]> {
     });
 }
 
+/**
+ * 从可见正文验证每个字符按序出现一次，回翻逐页还原刚才阅读的内容。
+ */
+async function assertPageSequence(page: Page, expected: string): Promise<void> {
+    await waitForChapterLayout(page);
+    const pages = Number(await page.locator(".total-pages").innerText());
+    assert(pages > 1);
+    const visible: string[] = [await readVisibleText(page)];
+    for (let index = 1; index < pages; index++) {
+        await page.locator("#content").press("ArrowRight");
+        await settleReader(page);
+        visible.push(await readVisibleText(page));
+    }
+    assert.equal(visible.join(""), expected);
+
+    for (let index = pages - 2; index >= 0; index--) {
+        await page.locator("#content").press("ArrowLeft");
+        await settleReader(page);
+        assert.equal(await readVisibleText(page), visible[index]);
+    }
+}
+
 for (const delivery of ["web", "portable"] as const) {
+    void test(`${delivery}: blank TXT lines preserve the visible page boundaries in both directions`, async () => {
+        await withPage(delivery, async (page) => {
+            // 章首空行使首屏只有局部页界，段间连续空行跨越后续测量批次。
+            await page.setViewportSize({ width: 1280, height: 850 });
+            const lines = Array.from({ length: 55 }, (_, index) => `第${String(index + 1)}段`);
+            const name = "blank-lines.txt";
+            const buffer = Buffer.from(
+                `第一章 标题\n\n${lines.join("\n\n\n\n")}${"\n".repeat(100)}第二章 接续\n新章正文`
+            );
+            await importBooks(page, [{ name, mimeType: "text/plain", buffer }]);
+            await openBook(page, name);
+            await assertPageSequence(page, lines.join(""));
+
+            // 从下一章回退时，连续空行不能把上一章的最后一段挤出正文窗口。
+            await selectChapter(page, 2);
+            await page.locator("#content").press("PageUp");
+            await waitForChapterLayout(page);
+            assert.match(await readVisibleText(page), /第55段$/u);
+        });
+    });
+
     void test(`${delivery}: paging through a dense EPUB chapter shows every source character exactly once`, async () => {
         await withPage(delivery, async (page) => {
             // 紧凑的注音段落让一页容纳多个排版批次；段号和末尾文字也参与完整性对照。
@@ -163,23 +207,33 @@ for (const delivery of ["web", "portable"] as const) {
                 { name, mimeType: "application/epub+zip", buffer: createEpubFixture(`<div>${body}</div>`) },
             ]);
             await openBook(page, name);
-            await waitForChapterLayout(page);
+            await assertPageSequence(page, expected);
+        });
+    });
 
+    void test(`${delivery}: a link to an empty EPUB list preserves one target and completes pagination`, async () => {
+        await withPage(delivery, async (page) => {
+            // 章首起读后立即跳至尚未测量的末页，目标列表有可见的序号，但不占源字符。
+            const body =
+                '<p><a href="#end">前往结尾</a></p>' +
+                "<p>中间段落</p>".repeat(1250) +
+                '<ol id="end"><li></li></ol><p>末页正文</p>';
+            const name = "list-anchor.epub";
+            await importBooks(page, [{ name, mimeType: "application/epub+zip", buffer: createEpubFixture(body) }]);
+            await openBook(page, name);
+            const viewport = page.locator("#content > .reading-viewport:not(.reading-measure-viewport)");
+            await viewport.getByRole("link", { name: "前往结尾" }).click();
+            await viewport.getByText("末页正文").waitFor();
+            await waitForChapterLayout(page);
+            const item = await viewport.locator("li").boundingBox();
+            const bounds = await viewport.boundingBox();
+            assert(item && bounds);
+            assert(item.x >= bounds.x && item.x < bounds.x + bounds.width);
+            assert(item.y >= bounds.y && item.y < bounds.y + bounds.height);
+            assert.match(await readVisibleText(page), /末页正文/u);
             const pages = Number(await page.locator(".total-pages").innerText());
             assert(pages > 1);
-            const visible: string[] = [await readVisibleText(page)];
-            for (let index = 1; index < pages; index++) {
-                await page.locator("#content").press("ArrowRight");
-                await settleReader(page);
-                visible.push(await readVisibleText(page));
-            }
-            assert.equal(visible.join(""), expected);
-
-            for (let index = pages - 2; index >= 0; index--) {
-                await page.locator("#content").press("ArrowLeft");
-                await settleReader(page);
-                assert.equal(await readVisibleText(page), visible[index]);
-            }
+            assert.equal(Number(await page.locator(".current-page").innerText()), pages);
         });
     });
 
