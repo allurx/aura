@@ -221,12 +221,19 @@ for (const delivery of ["web", "portable"] as const) {
     void test(`${delivery}: EPUB rendering retains empty table and list structures`, async () => {
         await withPage(delivery, async (page) => {
             const body =
+                "<table><tbody><tr><td></td><td></td></tr></tbody></table><style>td {color:red}</style>" +
+                '<ol><li></li><li><span id="start">第二项</span></li></ol>' +
                 "<h2>空结构</h2><div>" +
                 '<table><tbody><tr><td rowspan="2">A</td><td></td></tr><tr><td></td></tr><tr><td colspan="2"></td></tr></tbody></table>' +
-                "<table><tbody><tr><td></td><td></td></tr></tbody></table>" +
                 "<ol><li>首项</li><li></li><li></li></ol></div>";
+
+            // 目录从第二项内部开始，前面的空结构随正文保留，第二项不应因切分重复。
+            const entries = unzipSync(createEpubFixture(body));
+            const navigation = entries["OEBPS/nav.xhtml"];
+            assert(navigation);
+            entries["OEBPS/nav.xhtml"] = strToU8(strFromU8(navigation).replace("chapter.xhtml", "chapter.xhtml#start"));
             await importBooks(page, [
-                { name: "structures.epub", mimeType: "application/epub+zip", buffer: createEpubFixture(body) },
+                { name: "structures.epub", mimeType: "application/epub+zip", buffer: Buffer.from(zipSync(entries)) },
             ]);
             await openBook(page, "structures.epub");
             for (const mode of ["none", "scroll"] as const) {
@@ -253,20 +260,22 @@ for (const delivery of ["web", "portable"] as const) {
                 assert.deepEqual(actual.tables, [
                     [
                         [
+                            { text: "", row: 1, col: 1 },
+                            { text: "", row: 1, col: 1 },
+                        ],
+                    ],
+                    [
+                        [
                             { text: "A", row: 2, col: 1 },
                             { text: "", row: 1, col: 1 },
                         ],
                         [{ text: "", row: 1, col: 1 }],
                         [{ text: "", row: 1, col: 2 }],
                     ],
-                    [
-                        [
-                            { text: "", row: 1, col: 1 },
-                            { text: "", row: 1, col: 1 },
-                        ],
-                    ],
                 ]);
                 assert.deepEqual(actual.items, [
+                    { text: "", value: 1 },
+                    { text: "第二项", value: 2 },
                     { text: "首项", value: 1 },
                     { text: "", value: 2 },
                     { text: "", value: 3 },
