@@ -159,8 +159,12 @@
 
     @media (forced-colors: active) {
         .material-option:has(input:checked) {
-            outline: 2px solid Highlight;
-            outline-offset: -3px;
+            border: 3px double Highlight;
+            padding: 4px;
+
+            @media (max-width: 360px) {
+                padding-inline: 2px;
+            }
 
             .material-caption::before {
                 background-color: Highlight;

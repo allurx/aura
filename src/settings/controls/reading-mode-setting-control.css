@@ -77,8 +77,8 @@
 
     @media (forced-colors: active) {
         .reading-mode-option:has(input:checked) {
-            outline: 2px solid Highlight;
-            outline-offset: -3px;
+            border: 3px double Highlight;
+            padding: 6px 1px;
         }
     }
 }
