@@ -6,7 +6,7 @@
 import { Zip, ZipPassThrough } from "fflate";
 import { assertExists } from "@/utils/assert-util";
 
-// fflate 的 ZIP 写出使用 ZIP32；超过字段范围须在读取原文件前拒绝，避免下载损坏包。
+// 批量导出限定在 ZIP32 范围内，读取原文件前先检查文件数和归档大小。
 const ZIP_MAX_ENTRIES = 65_535;
 const ZIP_MAX_SIZE = 0xffff_ffff;
 const ARCHIVE_NAME_MAX_BYTES = 255;
