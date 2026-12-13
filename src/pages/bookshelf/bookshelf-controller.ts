@@ -461,6 +461,9 @@ export default class BookshelfController {
     ): Promise<{ scope: BookOperationScope; bookIds: readonly string[] } | null> {
         const books = await this.readBooks();
         if (!books || !this.isActive()) return null;
+
+        // 批量操作可能接替首次加载或失败后的重试，确认前就要让列表退出加载状态。
+        if (this.books === null) this.presentBooks(books);
         const category = getCategory(bookshelfSession.categoryId);
         const scopes: BookOperationScope[] = [];
         if (category) {
