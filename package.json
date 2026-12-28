@@ -5,7 +5,7 @@
     "private": true,
     "type": "module",
     "engines": {
-        "node": "26.15.0"
+        "node": "26.15.1"
     },
     "scripts": {
         "dev": "vite --open --host 0.0.0.0",
@@ -24,7 +24,7 @@
     "devDependencies": {
         "@allurx/js-config": "2.0.0",
         "@allurx/tsc": "npm:typescript@7.0.2",
-        "@types/node": "26.6.11",
+        "@types/node": "26.6.12",
         "eslint": "10.16.0",
         "jiti": "2.7.0",
         "playwright-core": "1.65.2",
